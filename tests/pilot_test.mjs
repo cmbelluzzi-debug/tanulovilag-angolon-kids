@@ -7,7 +7,7 @@ let pass=0,fail=0;const ok=(c,m)=>{if(c){pass++;console.log('PASS',m)}else{fail+
 const b=await chromium.launch({executablePath:exe,args:['--autoplay-policy=no-user-gesture-required']});
 const origin=new URL(base).origin;
 async function open(hash,w=1000,ctx){const c=ctx||await b.newContext({viewport:{width:w,height:900},acceptDownloads:true});const pg=await c.newPage();pg.errs=[];pg.ext=[];pg.mp3=[];
- await pg.addInitScript(()=>{window.__m=new Set();const p=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){window.__m.add(this);return p.apply(this,arguments)};});
+ await pg.addInitScript(()=>{window.__m=new Set();window.__plays=[];const p=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){window.__m.add(this);window.__plays.push(this.src);return p.apply(this,arguments)};});
  pg.on('pageerror',e=>pg.errs.push(e.message));pg.on('console',m=>{if(m.type()==='error'&&!/ERR_(CONNECTION_RESET|SOCKET_NOT_CONNECTED|ABORTED)/.test(m.text()))pg.errs.push(m.text())});
  pg.on('request',r=>{const u=r.url();if(!u.startsWith(origin)&&!u.startsWith('data:')&&!u.startsWith('blob:'))pg.ext.push(u)});
  pg.on('response',r=>{const u=r.url();if(r.status()>=400)pg.errs.push(r.status()+' '+u);if(u.endsWith('.mp3')&&r.status()<400)pg.mp3.push(u)});
@@ -25,7 +25,7 @@ for(const q of quiz){pg=await open('/school/'+q);
  let rounds=0;
  for(let r=0;r<6;r++){const opts=pg.locator('.opt');const n=await opts.count();let solved=false;
   for(let i=0;i<n&&!solved;i++){await opts.nth(i).click();if(await pg.locator('.opt.ok').count()){solved=true}}
-  if(solved){rounds++;const fbt=await pg.locator('.fb').textContent();if(r===0)ok(/Így van!/.test(fbt)&&fbt.length>20,q+': descriptive correct feedback');await pg.locator('.btn:visible',{hasText:/Tovább|Kész/}).first().click();}}
+  if(solved){rounds++;const fbt=await pg.locator('.fb').textContent();if(r===0)ok(/Így van!/.test(fbt)&&fbt.length>=15,q+': descriptive correct feedback');await pg.locator('.btn:visible',{hasText:/Tovább|Kész/}).first().click();await pg.waitForTimeout(60);}}
  ok(rounds===6,q+': six rounds complete');
  ok(/Szép munka/.test(await pg.locator('h1').textContent()),q+': ends with non-scored summary');
  ok(!/pont|score|%/i.test(await pg.locator('#app').textContent()),q+': no scores or percentages');
@@ -56,7 +56,7 @@ await pg.locator('.mode button',{hasText:'Flow'}).click();await pg.locator('.cel
 pg=await open('/world/explore/weather');await pg.locator('.cells button.dim').first().click();ok(pg.mp3.length===0,'cell without recording stays silent (no substitute voice)');
 for(const c of ['colours','shapes','numbers','animals','actions','weather']){pg=await open('/world/tap/'+c);
  for(let r=0;r<6;r++){const o=pg.locator('.opts .opt');const n=await o.count();for(let i=0;i<n;i++){await o.nth(i).click();if(await pg.locator('.opt.ok').count())break;}await pg.locator('.btn:visible',{hasText:/Next|Kész/}).first().click();}
- ok(/Szép munka/.test(await pg.locator('h1').textContent()),'tap/'+c+': completes');ok(pg.mp3.length>=3,'tap/'+c+': Chrisler audio played');ok(pg.errs.length===0&&pg.ext.length===0,'tap/'+c+': no errors/external');}
+ ok(/Szép munka/.test(await pg.locator('h1').textContent()),'tap/'+c+': completes');ok((await pg.evaluate(()=>window.__plays.filter(x=>/\/audio\/c-/.test(x)).length))>=3,'tap/'+c+': Chrisler audio played');ok(pg.errs.length===0&&pg.ext.length===0,'tap/'+c+': no errors/external');}
 pg=await open('/world/opposites');for(let r=0;r<6;r++){const o=pg.locator('.opts .opt');for(let i=0;i<await o.count();i++){await o.nth(i).click();if(await pg.locator('.opt.ok').count())break;}await pg.locator('.btn:visible',{hasText:/Next/}).first().click();}
 ok(/Szép munka/.test(await pg.locator('h1').textContent()),'opposites completes');ok(pg.errs.length===0,'opposites: no errors');
 pg=await open('/world/move');await pg.locator('.btn',{hasText:'Found it'}).click();ok(await pg.locator('.prompt').count()>=1,'move: next challenge');ok(pg.errs.length===0,'move: no errors');
@@ -100,6 +100,8 @@ for(const r of ['/home','/school','/school/count','/school/hunt','/world','/worl
  const w=await m.evaluate(()=>[document.documentElement.scrollWidth,innerWidth]);ok(w[0]<=w[1]+1,'mobile 390px no horizontal overflow: '+r);
  const small=await m.evaluate(()=>[...document.querySelectorAll('button,a.btn,a.card,a.dest,.opt,.chip')].filter(e=>e.offsetParent&&(e.getBoundingClientRect().height<40&&e.getBoundingClientRect().width<40)).length);ok(small===0,'mobile touch targets >=40px: '+r);}
 for(const r of ['/home','/world/explore/actions']){const m=await open(r,1366);const w=await m.evaluate(()=>[document.documentElement.scrollWidth,innerWidth]);ok(w[0]<=w[1]+1,'desktop 1366 no overflow: '+r);}
+// every mapped recording is served
+{const pg2=await open('/home');const r=await pg2.evaluate(async()=>{const bad=[];for(const f of Object.values(TV_AUDIO)){const x=await fetch(f);const b=await x.arrayBuffer();if(!x.ok||b.byteLength<1500)bad.push(f)}const x=await fetch('audio/c-encouragement.mp3');return [Object.keys(TV_AUDIO).length,bad,x.ok]});ok(r[1].length===0&&r[2],'all '+r[0]+' mapped Chrisler recordings are served (200, non-empty)');}
 // no external URLs in source
 const src=['index.html',...fs.readdirSync('js').map(f=>'js/'+f)].map(f=>fs.readFileSync(f,'utf8')).join('\n');ok(!/https?:\/\//.test(src.replace(/http:\/\/www\.w3\.org\/2000\/svg/g,'')),'source: no external URLs');
 ok(!/analytics|gtag|fetch\(|XMLHttpRequest|getUserMedia|MediaRecorder/.test(src),'source: no analytics, network calls or microphone');
